@@ -202,6 +202,15 @@ export class ExpressionReader {
                 this.soundDynamicTimestamp = this.readDirectionTimestamp(soundOffset, inSourceMeasureCurrentFraction);
             }
         }
+        // Words beside a printed metronome mark with a number are a tempo marking, also those that are a mood elsewhere,
+        //   e.g. "Dolce".
+        const hasMetronomeMark: boolean = currentMeasure.Rules.PlaceMetronomeMarkBesideTempoText && dirNodes.some((node: IXmlElement): boolean => {
+            const metronome: IXmlElement = node.element("metronome");
+            return !!metronome?.element("beat-unit") && /\d/.test(metronome.element("per-minute")?.value) &&
+                metronome.attribute("print-object")?.value !== "no";
+        });
+        let markTempo: number; // of the direction's metronome mark, in quarter notes per minute
+        const moodTempos: InstantaneousTempoExpression[] = []; // mood words read as tempo for it
         const originalDirectionTimestamp: Fraction = this.directionTimestamp;
         for (const dirNode of dirNodes) {
             this.directionTimestamp = originalDirectionTimestamp;
@@ -254,6 +263,7 @@ export class ExpressionReader {
                         }
                         this.musicSheet.HasBPMInfo = true;
                         instantaneousTempoExpression.printObject = dirContentNode.attribute("print-object")?.value !== "no";
+                        markTempo = instantaneousTempoExpression.TempoInQuarterNotesPerMinute;
                         this.currentMultiTempoExpression.addExpression(instantaneousTempoExpression, "");
                         this.currentMultiTempoExpression.CombinedExpressionsText = "test";
                     }
@@ -280,7 +290,11 @@ export class ExpressionReader {
                 this.lastWordsExpression = undefined; // set where the words get an expression, for dashes after them (readDashes())
                 this.lastWordsMeasure = currentMeasure;
                 this.lastWordsFraction = inSourceMeasureCurrentFraction.clone();
-                if (isTempoInstruction) {
+                // not the words that are a tempo anyway, e.g. "Cantabile"
+                const isMoodTempo: boolean = hasMetronomeMark && MoodExpression.isInputStringMood(text.trim()) &&
+                    !InstantaneousTempoExpression.isInputStringInstantaneousTempo(text.trim()) &&
+                    !ContinuousTempoExpression.isInputStringContinuousTempo(text.trim());
+                if (isTempoInstruction || isMoodTempo) {
                     this.directionTimestamp = this.readDirectionTimestamp(
                         dirContentNode.attribute("default-x") ? undefined : offsetNode, inSourceMeasureCurrentFraction);
                     this.createNewTempoExpressionIfNeeded(currentMeasure);
@@ -288,8 +302,15 @@ export class ExpressionReader {
                     const instantaneousTempoExpression: InstantaneousTempoExpression = new InstantaneousTempoExpression(
                         text, this.placement, this.staffNumber, this.soundTempo, this.currentMultiTempoExpression);
                     instantaneousTempoExpression.language = dirContentNode.attribute("xml:lang")?.value;
+                    const color: string = dirContentNode.attribute("color")?.value;
+                    if (isMoodTempo && color) { // as interpretWords() would have given the mood
+                        instantaneousTempoExpression.ColorXML = musicXmlColorToCss(color, this.musicSheet.XmlColorAlphaLast);
+                    }
                     this.currentMultiTempoExpression.addExpression(instantaneousTempoExpression, "");
                     this.lastWordsExpression = instantaneousTempoExpression;
+                    if (isMoodTempo && !isTempoInstruction) {
+                        moodTempos.push(instantaneousTempoExpression);
+                    }
                 } else {
                     this.interpretWords(dirContentNode, text, currentMeasure, timestampFraction);
                 }
@@ -315,6 +336,10 @@ export class ExpressionReader {
                 this.interpretRehearsalMark(text, currentMeasure, inSourceMeasureCurrentFraction, currentMeasure.MeasureNumber);
                 continue;
             }
+        }
+        // Such a word has no tempo of its own: without the mark's, playback kept the tempo before the mark.
+        for (const moodTempo of moodTempos) {
+            moodTempo.TempoInBpm = markTempo;
         }
         if (this.explicitSoundTempo > 0 && currentMeasure.TempoExpressions.length === tempoExpressionCount) {
             // no tempo text or metronome mark was read: the sound tempo changes playback without a printed tempo
