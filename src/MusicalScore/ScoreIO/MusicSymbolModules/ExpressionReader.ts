@@ -108,6 +108,10 @@ export class ExpressionReader {
                 this.placement = PlacementEnum.Below;
             }
         }
+        if (this.placement === PlacementEnum.Above && ExpressionReader.areWordsBelowStaff(directionTypeNodes)) {
+            // Dorico keeps placement="above" for text that was moved below the staff
+            this.placement = PlacementEnum.Below;
+        }
         try {
             for (const directionTypeNode of directionTypeNodes) {
                 const wedgeNode: IXmlElement = directionTypeNode.element("wedge");
@@ -158,6 +162,18 @@ export class ExpressionReader {
                 this.placement = PlacementEnum.Above;
                  } else { this.placement = PlacementEnum.Below; }
         }
+    }
+    /** Whether a direction has only words (and their symbols and dashes), and all words with a position are below the staff.
+     *  A dynamic, wedge or metronome mark in the direction keeps the words with it, on the side the file's placement says. */
+    private static areWordsBelowStaff(directionTypeNodes: IXmlElement[]): boolean {
+        const nodes: IXmlElement[] = [].concat(...directionTypeNodes.map((node: IXmlElement): IXmlElement[] => node.elements()));
+        if (!nodes.every((node: IXmlElement): boolean => node.name === "words" || node.name === "symbol" || node.name === "dashes")) {
+            return false;
+        }
+        const positions: number[] = nodes.filter((node: IXmlElement): boolean => node.name === "words")
+            .map((node: IXmlElement): number => ExpressionReader.readYPositionXml(node))
+            .filter((position: number): boolean => position !== undefined);
+        return positions.length > 0 && positions.every((position: number): boolean => position < ExpressionReader.BottomLineYXml);
     }
     public read(directionNode: IXmlElement, currentMeasure: SourceMeasure,
                 inSourceMeasureCurrentFraction: Fraction, inSourceMeasurePreviousFraction: Fraction = undefined,
@@ -895,9 +911,16 @@ export class ExpressionReader {
                 return;
             }
             this.fillMultiOrTempoExpression(text, currentMeasure, inSourceMeasureCurrentFraction, fontStyle, fontColor, defaultYXml, language,
-                                            ExpressionReader.readYPositionXml(wordsNode));
+                                            ExpressionReader.readYPositionXml(wordsNode), ExpressionReader.isLeftAligned(wordsNode));
         }
     }
+    /** Whether the words start at their position: by halign, which defaults to justify. */
+    private static isLeftAligned(wordsNode: IXmlElement): boolean {
+        return (wordsNode.attribute("halign") ?? wordsNode.attribute("justify"))?.value === "left";
+    }
+    /** The default-y of the bottom line of a staff, in tenths of a staff space from its top line. */
+    private static readonly BottomLineYXml: number = -40;
+
     private readNumber(node: IXmlElement): number {
         let numberXml: number = 1; // default value
         const numberStringXml: string = node.attribute("number")?.value;
@@ -1049,7 +1072,7 @@ export class ExpressionReader {
     }
     private fillMultiOrTempoExpression(inputString: string, currentMeasure: SourceMeasure, inSourceMeasureCurrentFraction: Fraction,
         fontStyle: FontStyles, fontColor: string, defaultYXml: number = undefined, language: string = undefined,
-        yPositionXml: number = undefined): void {
+        yPositionXml: number = undefined, leftAligned: boolean = false): void {
         if (!inputString) {
             return;
         }
@@ -1059,7 +1082,7 @@ export class ExpressionReader {
 
         //for (const splitStr of splitStrings) {
         this.createExpressionFromString("", tmpInputString, currentMeasure, inSourceMeasureCurrentFraction, inputString, fontStyle, fontColor,
-                                        defaultYXml, language, yPositionXml);
+                                        defaultYXml, language, yPositionXml, leftAligned);
         //}
     }
     /*
@@ -1096,7 +1119,8 @@ export class ExpressionReader {
                                        fontColor: string,
                                        defaultYXml: number = undefined,
                                        language: string = undefined,
-                                       yPositionXml: number = undefined): boolean {
+                                       yPositionXml: number = undefined,
+                                       leftAligned: boolean = false): boolean {
         const isInstantaneousTempo: boolean = InstantaneousTempoExpression.isInputStringInstantaneousTempo(stringTrimmed);
         const isContinuousTempo: boolean = ContinuousTempoExpression.isInputStringContinuousTempo(stringTrimmed);
         if (isInstantaneousTempo || isContinuousTempo) {
@@ -1188,6 +1212,7 @@ export class ExpressionReader {
             moodExpression.ColorXML = fontColor;
             moodExpression.language = language;
             moodExpression.YPositionXml = yPositionXml;
+            moodExpression.LeftAligned = leftAligned;
             multiExpression.addExpression(moodExpression, prefix);
             this.lastWordsExpression = moodExpression;
             return true;
@@ -1226,6 +1251,7 @@ export class ExpressionReader {
         unknownExpression.language = language;
         unknownExpression.defaultYXml = defaultYXml;
         unknownExpression.YPositionXml = yPositionXml;
+        unknownExpression.LeftAligned = leftAligned;
         unknownExpression.parentMeasure = currentMeasure;
         unknownMultiExpression.addExpression(unknownExpression, prefix);
         this.lastWordsExpression = unknownExpression;
