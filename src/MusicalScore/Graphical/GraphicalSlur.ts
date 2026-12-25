@@ -1,5 +1,6 @@
 
 import { PointF2D } from "../../Common/DataObjects/PointF2D";
+import { GraphicalLyricEntry } from "./GraphicalLyricEntry";
 import { GraphicalNote } from "./GraphicalNote";
 import { GraphicalCurve } from "./GraphicalCurve";
 import { Slur } from "../VoiceData/Expressions/ContinuousExpressions/Slur";
@@ -1257,10 +1258,10 @@ export class GraphicalSlur extends GraphicalCurve {
             }
         }
 
-        // when lyrics are given place above:
+        // when lyrics are given below the staff place above:
         for (let idx: number = 0, len: number = this.staffEntries.length; idx < len; ++idx) {
             const graphicalStaffEntry: GraphicalStaffEntry = this.staffEntries[idx];
-            if (graphicalStaffEntry.LyricsEntries.length > 0) {
+            if (graphicalStaffEntry.LyricsEntries.some((entry: GraphicalLyricEntry): boolean => entry.LyricsEntry.placement !== PlacementEnum.Above)) {
                 this.placement = PlacementEnum.Above;
                 return;
             }

@@ -770,7 +770,7 @@ export abstract class MusicSheetCalculator {
     }
 
     /**
-     * Calculate the Lyrics YPositions for a single [[StaffLine]].
+     * Calculate the YPositions of the lyrics below a single [[StaffLine]].
      * @param staffLine
      * @param lyricVersesNumber
      */
@@ -792,26 +792,19 @@ export abstract class MusicSheetCalculator {
             for (let idx2: number = 0; idx2 < len2; ++idx2) {
                 const staffEntry: GraphicalStaffEntry = measure.staffEntries[idx2];
 
+                const lyricsEntries: GraphicalLyricEntry[] = this.lyricsWithPlacement(staffEntry, PlacementEnum.Below);
                 // Collect relevant verse numbers
-                const len3: number = staffEntry.LyricsEntries.length;
+                const len3: number = lyricsEntries.length;
                 for (let idx3: number = 0; idx3 < len3; ++idx3) {
-                    const lyricsEntry: LyricsEntry = staffEntry.LyricsEntries[idx3].LyricsEntry;
+                    const lyricsEntry: LyricsEntry = lyricsEntries[idx3].LyricsEntry;
                     relevantVerseNumbers[lyricsEntry.VerseNumber] = lyricsEntry.IsChorus;
                 }
 
                 if (len3 > 0) {
                     lyricsStaffEntriesList.push(staffEntry);
-                    numberOfVerses = Math.max(numberOfVerses, staffEntry.LyricsEntries.length);
+                    numberOfVerses = Math.max(numberOfVerses, lyricsEntries.length);
 
-                    // a lyric starting its verse in the staff line gets its verse number left of it, like the first lyric
-                    //   of the verse in the staff, e.g. at the start of a system in a hymn repeating the verse numbers
-                    for (const lyricEntry of staffEntry.LyricsEntries) {
-                        lyricEntry.moveLeadingNumberLeftOfLyricInStaffLine(
-                            (lyricsEntry: LyricsEntry): boolean => !versesStarted.has(lyricsEntry.VerseNumber));
-                    }
-                    for (const lyricEntry of staffEntry.LyricsEntries) {
-                        versesStarted.add(lyricEntry.LyricsEntry.VerseNumber);
-                    }
+                    this.moveVerseNumbersLeftOfLyrics(lyricsEntries, versesStarted);
 
                     // Position of Staffentry relative to StaffLine
                     const staffEntryPositionX: number = staffEntry.PositionAndShape.RelativePosition.x +
@@ -821,8 +814,8 @@ export abstract class MusicSheetCalculator {
                     let maxMarginRight: number = Number.MIN_VALUE;
 
                     // if more than one LyricEntry in StaffEntry, find minMarginLeft, maxMarginRight of all corresponding Labels
-                    for (let i: number = 0; i < staffEntry.LyricsEntries.length; i++) {
-                        const lyricsEntryLabel: GraphicalLabel = staffEntry.LyricsEntries[i].GraphicalLabel;
+                    for (let i: number = 0; i < lyricsEntries.length; i++) {
+                        const lyricsEntryLabel: GraphicalLabel = lyricsEntries[i].GraphicalLabel;
                         // where the label is, relative to its staff entry: e.g. left-aligned lyrics start 1 unit left of it (GraphicalLyricEntry)
                         const labelX: number = staffEntryPositionX + lyricsEntryLabel.PositionAndShape.RelativePosition.x;
                         minMarginLeft = Math.min(minMarginLeft, labelX + lyricsEntryLabel.PositionAndShape.BorderMarginLeft);
@@ -841,11 +834,12 @@ export abstract class MusicSheetCalculator {
         len = lyricsStaffEntriesList.length;
         for (const staffEntry of lyricsStaffEntriesList) {
 
+            const lyricsEntries: GraphicalLyricEntry[] = this.lyricsWithPlacement(staffEntry, PlacementEnum.Below);
             // Filter verse numbers
             const filteredLyricVersesNumber: string[] = [];
             let isChorus: boolean = true;
-            for (let i: number = 0; i < staffEntry.LyricsEntries.length; i++) {
-                isChorus &&= staffEntry.LyricsEntries[i].LyricsEntry.IsChorus;
+            for (let i: number = 0; i < lyricsEntries.length; i++) {
+                isChorus &&= lyricsEntries[i].LyricsEntry.IsChorus;
             }
             for (const lyricVerseNumber of lyricVersesNumber){
                 if (relevantVerseNumbers[lyricVerseNumber] === isChorus) {
@@ -854,8 +848,8 @@ export abstract class MusicSheetCalculator {
             }
 
             // set LyricEntryLabel RelativePosition
-            for (let i: number = 0; i < staffEntry.LyricsEntries.length; i++) {
-                const lyricEntry: GraphicalLyricEntry = staffEntry.LyricsEntries[i];
+            for (let i: number = 0; i < lyricsEntries.length; i++) {
+                const lyricEntry: GraphicalLyricEntry = lyricsEntries[i];
                 const lyricsEntryLabel: GraphicalLabel = lyricEntry.GraphicalLabel;
 
                 // read the verseNumber and get index of this number in the sorted LyricVerseNumbersList of Instrument
@@ -892,17 +886,138 @@ export abstract class MusicSheetCalculator {
         return lyricsStaffEntriesList;
     }
 
+    private lyricsWithPlacement(staffEntry: GraphicalStaffEntry, placement: PlacementEnum): GraphicalLyricEntry[] {
+        return staffEntry.LyricsEntries.filter((entry: GraphicalLyricEntry): boolean => entry.LyricsEntry.placement === placement);
+    }
+
+    /** Moves the verse numbers of the lyrics starting their verse in the staff line left of them, like those of the first lyrics
+     *  of the verses in the staff, e.g. at the start of a system in a hymn repeating the verse numbers.
+     *  @param lyricsEntries the lyrics of a staff entry on one side of the staff
+     *  @param versesStarted the verses with a lyric on that side before the staff entry in the staff line. Adds those starting here. */
+    private moveVerseNumbersLeftOfLyrics(lyricsEntries: GraphicalLyricEntry[], versesStarted: Set<string>): void {
+        for (const lyricEntry of lyricsEntries) {
+            lyricEntry.moveLeadingNumberLeftOfLyricInStaffLine(
+                (lyricsEntry: LyricsEntry): boolean => !versesStarted.has(lyricsEntry.VerseNumber));
+        }
+        for (const lyricEntry of lyricsEntries) {
+            versesStarted.add(lyricEntry.LyricsEntry.VerseNumber);
+        }
+    }
+
+    /**
+     * Places the lyrics above the staves (placement="above") with their dashes and extend lines, on one line for each verse,
+     * the last verse nearest to the staff. Called before the chord symbols, dynamics and words are placed, which go above them.
+     */
+    private calculateLyricsAbovePosition(): void {
+        if (!this.rules.RenderLyrics) {
+            return; // no space for them between the staff and what is above it
+        }
+        const staffLines: StaffLine[] = this.musicSystems.flatMap((musicSystem: MusicSystem): StaffLine[] => musicSystem.StaffLines);
+        // first relative to the line of the last verse, whose y is only known when the dashes and extend lines are too:
+        //   the notes under these can be higher than those under the syllables. They can come from the system before.
+        const lyricsStaffEntries: GraphicalStaffEntry[][] = staffLines.map(
+            (staffLine: StaffLine): GraphicalStaffEntry[] => this.stackLyricsAboveStaffLine(staffLine));
+        for (const staffEntries of lyricsStaffEntries) {
+            this.calculateLyricsExtendsAndDashes(staffEntries, PlacementEnum.Above);
+        }
+        staffLines.forEach((staffLine: StaffLine, index: number): void =>
+            this.moveLyricsAboveSkyLine(staffLine, lyricsStaffEntries[index]));
+    }
+
+    /** Sets the y positions of the lyrics above the staff line relative to each other, with the bottom of the last verse at 0.
+     *  @returns the staff entries with lyrics above */
+    private stackLyricsAboveStaffLine(staffLine: StaffLine): GraphicalStaffEntry[] {
+        const staffEntries: GraphicalStaffEntry[] = staffLine.Measures
+            .flatMap((measure: GraphicalMeasure): GraphicalStaffEntry[] => measure.staffEntries)
+            .filter((staffEntry: GraphicalStaffEntry): boolean => this.lyricsWithPlacement(staffEntry, PlacementEnum.Above).length > 0);
+        const versesStarted: Set<string> = new Set<string>();
+        const lyrics: GraphicalLyricEntry[] = [];
+        for (const staffEntry of staffEntries) {
+            const lyricsEntries: GraphicalLyricEntry[] = this.lyricsWithPlacement(staffEntry, PlacementEnum.Above);
+            this.moveVerseNumbersLeftOfLyrics(lyricsEntries, versesStarted);
+            lyrics.push(...lyricsEntries);
+        }
+        // a chorus takes the lines of the verses, like below the staff
+        for (const isChorus of [false, true]) {
+            let bottom: number = 0;
+            for (const verseNumber of Array.from(versesStarted).sort().reverse()) {
+                const verse: GraphicalLyricEntry[] = lyrics.filter(({ LyricsEntry: { VerseNumber, IsChorus } }): boolean =>
+                    VerseNumber === verseNumber && IsChorus === isChorus);
+                if (verse.length === 0) {
+                    continue;
+                }
+                // lyrics with line breaks start on the line of their verse and go on below it
+                const verseLineY: number = bottom - Math.max(...verse.map((entry: GraphicalLyricEntry): number => entry.HeightBelowVerseLine));
+                for (const entry of verse) {
+                    const label: GraphicalLabel = entry.GraphicalLabel;
+                    label.PositionAndShape.RelativePosition =
+                        new PointF2D(label.PositionAndShape.RelativePosition.x, verseLineY + entry.HeightBelowVerseLine);
+                    label.Label.fontStyle = entry.LyricsEntry.FontStyle;
+                }
+                bottom = verseLineY - this.rules.LyricsHeight - this.rules.VerticalBetweenLyricsDistance;
+            }
+        }
+        return staffEntries;
+    }
+
+    /** Moves the lyrics above the staff line, with their dashes and extend lines, up over what is in the skyline, and updates it.
+     *  @param staffEntries the staff entries with lyrics above. The staff line can have only dashes or an extend line
+     *  from the system before. */
+    private moveLyricsAboveSkyLine(staffLine: StaffLine, staffEntries: GraphicalStaffEntry[]): void {
+        const skyBottomLineCalculator: SkyBottomLineCalculator = staffLine.SkyBottomLineCalculator;
+        const boxes: { left: number, right: number, top: number, bottom: number }[] = [];
+        const positions: PointF2D[] = [];
+        const addLabel: (label: GraphicalLabel, parentX: number) => void = (label: GraphicalLabel, parentX: number): void => {
+            const shape: BoundingBox = label.PositionAndShape;
+            const position: PointF2D = shape.RelativePosition;
+            positions.push(position);
+            boxes.push({
+                left: parentX + position.x + shape.BorderMarginLeft, right: parentX + position.x + shape.BorderMarginRight,
+                top: position.y + shape.BorderMarginTop, bottom: position.y
+            });
+        };
+        for (const staffEntry of staffEntries) {
+            const x: number = staffEntry.parentMeasure.PositionAndShape.RelativePosition.x + staffEntry.PositionAndShape.RelativePosition.x;
+            for (const entry of this.lyricsWithPlacement(staffEntry, PlacementEnum.Above)) {
+                addLabel(entry.GraphicalLabel, x);
+            }
+        }
+        // only those of the lyrics above, as the lyrics below are placed later
+        for (const dash of staffLine.LyricsDashes) {
+            addLabel(dash, 0);
+        }
+        for (const line of staffLine.LyricLines) {
+            positions.push(line.Start, line.End);
+            if (line.End.x > line.Start.x) {
+                boxes.push({ left: line.Start.x, right: line.End.x, top: line.Start.y - line.Width, bottom: line.Start.y });
+            }
+        }
+        if (boxes.length === 0) {
+            return;
+        }
+        // the same distance as the lyrics below have from the bottom line
+        const y: number = Math.min(...boxes.map(({ left, right, bottom }): number =>
+            Math.min(0, skyBottomLineCalculator.getSkyLineMinForLabel(left, right)) - bottom)) -
+            this.rules.LyricsYMarginToBottomLine - this.rules.VerticalBetweenLyricsDistance - this.rules.LyricsYOffsetToStaffHeight;
+        for (const position of positions) {
+            position.y += y;
+        }
+        for (const { left, right, top } of boxes) {
+            skyBottomLineCalculator.updateSkyLineWithLabel(left, right, top + y);
+        }
+    }
+
     /**
      * calculates the dashes of lyric words and the extending underscore lines of syllables sung on more than one note.
      * @param lyricsStaffEntries
+     * @param placement of the lyrics
      */
-    protected calculateLyricsExtendsAndDashes(lyricsStaffEntries: GraphicalStaffEntry[]): void {
+    protected calculateLyricsExtendsAndDashes(lyricsStaffEntries: GraphicalStaffEntry[], placement: PlacementEnum = PlacementEnum.Below): void {
         // iterate again to create now the extend lines and dashes for words
         for (let idx: number = 0, len: number = lyricsStaffEntries.length; idx < len; ++idx) {
             const staffEntry: GraphicalStaffEntry = lyricsStaffEntries[idx];
             // set LyricEntryLabel RelativePosition
-            for (let i: number = 0; i < staffEntry.LyricsEntries.length; i++) {
-                const lyricEntry: GraphicalLyricEntry = staffEntry.LyricsEntries[i];
+            for (const lyricEntry of this.lyricsWithPlacement(staffEntry, placement)) {
                 // calculate LyricWord's Dashes and underscoreLine
                 if (lyricEntry.ParentLyricWord &&
                     lyricEntry.ParentLyricWord.GraphicalLyricsEntries[lyricEntry.ParentLyricWord.GraphicalLyricsEntries.length - 1] !== lyricEntry) {
@@ -1402,6 +1517,8 @@ export abstract class MusicSheetCalculator {
             // calculate all OctaveShifts
             this.calculateOctaveShifts(); // should be before chord symbols
         }
+        // calculate the lyrics above the staves, near the notes: chord symbols, dynamics and words go above them
+        this.calculateLyricsAbovePosition();
         // calculate StaffEntry ChordSymbols
         this.calculateChordSymbols();
         if (!this.leadSheet) {
@@ -1434,7 +1551,7 @@ export abstract class MusicSheetCalculator {
         }
         this.calculateRehearsalMarks();
 
-        // calculate all LyricWords Positions
+        // calculate all LyricWords Positions (below the staves)
         this.calculateLyricsPosition();
 
         // update all StaffLine's Borders
@@ -4662,6 +4779,7 @@ export abstract class MusicSheetCalculator {
         }
     }
 
+    /** Places the lyrics below the staves, with their dashes and extend lines. */
     private calculateLyricsPosition(): void {
         const lyricStaffEntriesMap: Map<StaffLine, GraphicalStaffEntry[]> = new Map<StaffLine, GraphicalStaffEntry[]>();
         // sort the lyriceVerseNumbers for every Instrument that has Lyrics
@@ -4684,7 +4802,7 @@ export abstract class MusicSheetCalculator {
         // then fill in the lyric word dashes and lyrics extends/underscores, once per staff line.
         //   Only after all lyrics are positioned: the dashes of a word continued in the next system take the y of its next syllable.
         for (const lyricsStaffEntries of lyricStaffEntriesMap.values()) {
-            this.calculateLyricsExtendsAndDashes(lyricsStaffEntries);
+            this.calculateLyricsExtendsAndDashes(lyricsStaffEntries, PlacementEnum.Below);
         }
     }
 
@@ -4700,7 +4818,7 @@ export abstract class MusicSheetCalculator {
         if (index >= 0) {
             nextLyricEntry = graphicalLyricWord.GraphicalLyricsEntries[index + 1];
         }
-        if (!nextLyricEntry) {
+        if (!nextLyricEntry || nextLyricEntry.LyricsEntry.placement !== lyricEntry.LyricsEntry.placement) {
             return;
         }
         const startStaffLine: StaffLine = <StaffLine>lyricEntry.StaffEntryParent.parentMeasure.ParentStaffLine;
@@ -4855,7 +4973,9 @@ export abstract class MusicSheetCalculator {
         }
         // The extend ends before the next syllable of its own verse (or a rest).
         //   Syllables of other verses don't end it, e.g. when verse 2 has a syllable on each note of a verse 1 melisma.
+        //   Neither do those of its own verse on the other side of the staff, which another voice sings.
         const verseNumber: string = lyricEntry.LyricsEntry.VerseNumber;
+        const placement: PlacementEnum = lyricEntry.LyricsEntry.placement;
         const voice: Voice = lyricEntry.LyricsEntry.Parent?.ParentVoice;
         const containers: VerticalGraphicalStaffEntryContainer[] = this.graphicalMusicSheet.VerticalGraphicalStaffEntryContainers;
         // where the extend would end at the next syllable of any verse, in case its own verse isn't sung again
@@ -4882,11 +5002,11 @@ export abstract class MusicSheetCalculator {
                     break;
                 }
             }
-            if (this.hasLyricsOfVerse(gse, verseNumber)) {
+            if (this.hasLyricsOfVerse(gse, verseNumber, placement)) {
                 foundOwnVerseSyllable = true;
                 break;
             }
-            if (!foundAnyVerseSyllable && gse.LyricsEntries.length > 0) {
+            if (!foundAnyVerseSyllable && this.lyricsWithPlacement(gse, placement).length > 0) {
                 foundAnyVerseSyllable = true;
                 anyVerseEndStaffEntry = endStaffEntry;
                 anyVerseEndStaffLine = endStaffLine;
@@ -4899,7 +5019,7 @@ export abstract class MusicSheetCalculator {
         }
         // If the verse isn't sung again (e.g. it ends before the other verses do),
         //   end the extend at the next syllable of any verse, like before, instead of drawing it to the end of the piece.
-        if (!foundOwnVerseSyllable && foundAnyVerseSyllable && !this.isVerseSungFrom(index, staffIndex, verseNumber)) {
+        if (!foundOwnVerseSyllable && foundAnyVerseSyllable && !this.isVerseSungFrom(index, staffIndex, verseNumber, placement)) {
             endStaffEntry = anyVerseEndStaffEntry;
             endStaffLine = anyVerseEndStaffLine;
         }
@@ -4949,13 +5069,21 @@ export abstract class MusicSheetCalculator {
                 const secondEndX: number = endStaffEntry.parentMeasure.PositionAndShape.RelativePosition.x +
                     endStaffEntry.PositionAndShape.RelativePosition.x +
                     endStaffEntry.PositionAndShape.BorderMarginRight;
-                this.calculateSingleLyricWordWithUnderscore(endStaffLine, secondStartX, secondEndX, startY);
+                let secondY: number = startY;
+                if (placement === PlacementEnum.Above) { // the line of the verse can be another one than in the system before
+                    const verseEntry: GraphicalLyricEntry = endStaffLine.Measures
+                        .flatMap((staffMeasure: GraphicalMeasure): GraphicalStaffEntry[] => staffMeasure.staffEntries)
+                        .flatMap((staffEntry: GraphicalStaffEntry): GraphicalLyricEntry[] => this.lyricsWithPlacement(staffEntry, placement))
+                        .find((entry: GraphicalLyricEntry): boolean => entry.LyricsEntry.VerseNumber === verseNumber);
+                    secondY = (verseEntry ?? lyricEntry).VerseLineY - lyricEntry.GraphicalLabel.Label.fontHeight / 4;
+                }
+                this.calculateSingleLyricWordWithUnderscore(endStaffLine, secondStartX, secondEndX, secondY);
             }
         }
     }
 
-    private hasLyricsOfVerse(staffEntry: GraphicalStaffEntry, verseNumber: string): boolean {
-        return staffEntry.LyricsEntries.some(entry => entry.LyricsEntry.VerseNumber === verseNumber);
+    private hasLyricsOfVerse(staffEntry: GraphicalStaffEntry, verseNumber: string, placement: PlacementEnum): boolean {
+        return this.lyricsWithPlacement(staffEntry, placement).some(entry => entry.LyricsEntry.VerseNumber === verseNumber);
     }
 
     /** Whether the voice has syllables of other verses in the measure, but none of the given verse. */
@@ -4966,11 +5094,11 @@ export abstract class MusicSheetCalculator {
     }
 
     /** Whether the verse has a syllable in or after the given vertical container. */
-    private isVerseSungFrom(containerIndex: number, staffIndex: number, verseNumber: string): boolean {
+    private isVerseSungFrom(containerIndex: number, staffIndex: number, verseNumber: string, placement: PlacementEnum): boolean {
         const containers: VerticalGraphicalStaffEntryContainer[] = this.graphicalMusicSheet.VerticalGraphicalStaffEntryContainers;
         for (let index: number = containerIndex; index < containers.length; ++index) {
             const gse: GraphicalStaffEntry = containers[index].StaffEntries[staffIndex];
-            if (gse && this.hasLyricsOfVerse(gse, verseNumber)) {
+            if (gse && this.hasLyricsOfVerse(gse, verseNumber, placement)) {
                 return true;
             }
         }

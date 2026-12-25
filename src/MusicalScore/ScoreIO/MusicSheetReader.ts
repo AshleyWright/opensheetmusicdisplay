@@ -261,6 +261,7 @@ export class MusicSheetReader /*implements IMusicSheetReader*/ {
      * with well-formed words — including voices carrying genuinely different lyrics —
      * are left untouched. Each staff has its own lyrics lines, so words are never linked
      * across staves, e.g. a tenor's words in the lower staff of a two-staff choir part.
+     * Nor are those above the staff linked with those below it, which also have lines of their own.
      */
     private relinkLyricWordsAcrossVoices(musicSheet: MusicSheet): void {
         interface ITimedLyricsEntry { timestamp: number, voiceId: number, entry: LyricsEntry }
@@ -279,10 +280,11 @@ export class MusicSheetReader /*implements IMusicSheetReader*/ {
                                 verses = new Map();
                                 groups.set(staff, verses);
                             }
-                            let list: ITimedLyricsEntry[] = verses.get(verseNumber);
+                            const line: string = `${lyricsEntry.placement} ${verseNumber}`;
+                            let list: ITimedLyricsEntry[] = verses.get(line);
                             if (!list) {
                                 list = [];
-                                verses.set(verseNumber, list);
+                                verses.set(line, list);
                             }
                             list.push({
                                 timestamp: staffEntry.AbsoluteTimestamp.RealValue,
